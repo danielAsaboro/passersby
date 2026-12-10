@@ -1,0 +1,91 @@
+// One Passersby instance per tab, outside React, exposed through
+// useSyncExternalStore. That keeps StrictMode double-mounts from opening two
+// relay sockets and makes the UI a pure function of network state.
+
+import { useSyncExternalStore } from 'react'
+import { Passersby, type ChatMessage, type Phase } from "./net.ts"
+
+export interface LogLine { kind: string; text: string; at: number }
+
+export interface Snapshot {
+  phase: Phase | 'idle'
+  messages: ChatMessage[]
+  strangerTyping: boolean
+  peers: number
+  freePeers: number
+  log: LogLine[]
+  me: string
+  stranger: string | null
+  room: string | null
+  pairedAt: number | null
+  chats: number
+  relayUrl: string
+  leftBy: 'me' | 'stranger' | null
+}
+
+export function relayUrl() {
+  const q = new URLSearchParams(location.search).get('relay')
+  if (q) return q
+  const env = import.meta.env.VITE_RELAY_URL as string | undefined
+  if (env) return env
+  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/relay`
+}
+
+let net: Passersby | null = null
+let selfLeft = false
+let snap: Snapshot = {
+  phase: 'idle', messages: [], strangerTyping: false, peers: 0, freePeers: 0, log: [],
+  me: '', stranger: null, room: null, pairedAt: null, chats: 0, relayUrl: relayUrl(), leftBy: null
+}
+const subs = new Set<() => void>()
+const set = (patch: Partial<Snapshot>) => { snap = { ...snap, ...patch }; subs.forEach((f) => f()) }
+
+export const stranger = {
+  async start() {
+    if (net) return
+    net = new Passersby(snap.relayUrl)
+    set({ phase: 'connecting', me: net.myKey, log: [{ kind: 'relay', text: `Opening WebSocket to ${new URL(snap.relayUrl).host}`, at: Date.now() }] })
+    net.on('phase', (phase: Phase) => {
+      const patch: Partial<Snapshot> = { phase }
+      if (phase === 'searching') Object.assign(patch, { messages: [], stranger: null, room: null, strangerTyping: false, pairedAt: null })
+      if (phase === 'left') { patch.leftBy = selfLeft ? 'me' : 'stranger'; selfLeft = false }
+      set(patch)
+    })
+    net.on('paired', () => {
+      const s = net!.state
+      if (s.kind !== 'paired') return
+      set({ stranger: s.peer.key, room: s.room, pairedAt: Date.now(), chats: snap.chats + 1, messages: [] })
+    })
+    net.on('message', (m: ChatMessage) => set({ messages: [...snap.messages, m], strangerTyping: m.from === 'stranger' ? false : snap.strangerTyping }))
+    net.on('typing', (on: boolean) => set({ strangerTyping: on }))
+    net.on('update', (u: { peers: number; free: number }) => set({ peers: u.peers, freePeers: u.free }))
+    net.on('log', (l: LogLine) => set({ log: [...snap.log.slice(-40), l] }))
+    try {
+      await net.start()
+    } catch (err) {
+      set({ phase: 'offline', log: [...snap.log, { kind: 'error', text: String((err as Error)?.message || err), at: Date.now() }] })
+    }
+  },
+  send(text: string) { return net?.send(text) ?? false },
+  typing(on: boolean) { net?.setTyping(on) },
+  next() {
+    if (!net) return
+    if (snap.phase === 'chatting') {
+      selfLeft = true
+      net.leave()
+    } else {
+      net.search()
+    }
+  },
+  async restart() {
+    const old = net
+    net = null
+    await old?.destroy()
+    set({ messages: [], log: [] })
+    await this.start()
+  }
+}
+
+export function useStranger(): Snapshot {
+  return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f) }, () => snap)
+}

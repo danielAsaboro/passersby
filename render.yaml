@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: passersby
+    runtime: docker
+    plan: free
+    healthCheckPath: /health

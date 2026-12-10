@@ -1,0 +1,94 @@
+diff --git a/node_modules/@hyperswarm/dht-relay/lib/codecs.js b/node_modules/@hyperswarm/dht-relay/lib/codecs.js
+index 0e96702..9e9a0fc 100644
+--- a/node_modules/@hyperswarm/dht-relay/lib/codecs.js
++++ b/node_modules/@hyperswarm/dht-relay/lib/codecs.js
+@@ -22,14 +22,24 @@ const id = uint32
+ 
+ const batch = array(buffer)
+ 
+-const token = fixed32
++// Patched (passersby): newer hyperdht replies can carry a null token, which
++// fixed32 can't encode. Send zeros instead; browsers never use the token.
++const ZERO32 = alloc(32)
++const token = {
++  preencode (state, m) { fixed32.preencode(state, m || ZERO32) },
++  encode (state, m) { fixed32.encode(state, m || ZERO32) },
++  decode (state) { return fixed32.decode(state) }
++}
+ 
++const NO_NODE = { id: null, host: '0.0.0.0', port: 0 }
+ const node = {
+   preencode (state, m) {
++    m = m || NO_NODE
+     peerId.preencode(state, m.id)
+     ipv4Address.preencode(state, m)
+   },
+   encode (state, m) {
++    m = m || NO_NODE
+     peerId.encode(state, m.id)
+     ipv4Address.encode(state, m)
+   },
+diff --git a/node_modules/@hyperswarm/dht-relay/lib/handshake.js b/node_modules/@hyperswarm/dht-relay/lib/handshake.js
+index e0d9f12..b3b2a64 100644
+--- a/node_modules/@hyperswarm/dht-relay/lib/handshake.js
++++ b/node_modules/@hyperswarm/dht-relay/lib/handshake.js
+@@ -100,10 +100,20 @@ function onNoise (payload) {
+   })
+ }
+ 
++// Patched (passersby): a retried or stale handshake message used to throw
++// inside noise-handshake and take the whole page (or relay) down. Drop it.
+ function onNoiseSend (message) {
+-  this._onNoise(this._handshake.send(message.payload))
++  let payload
++  try { payload = this._handshake.send(message.payload) } catch (err) { return onBadNoise.call(this, err) }
++  this._onNoise(payload)
+ }
+ 
+ function onNoiseReceive (message) {
+-  this._onNoise(this._handshake.recv(message.payload))
++  let payload
++  try { payload = this._handshake.recv(message.payload) } catch (err) { return onBadNoise.call(this, err) }
++  this._onNoise(payload)
++}
++
++function onBadNoise (err) {
++  this._node._handshakes.delete(this._id)
+ }
+diff --git a/node_modules/@hyperswarm/dht-relay/lib/server-proxy.js b/node_modules/@hyperswarm/dht-relay/lib/server-proxy.js
+index 064f1b5..5d4a0aa 100644
+--- a/node_modules/@hyperswarm/dht-relay/lib/server-proxy.js
++++ b/node_modules/@hyperswarm/dht-relay/lib/server-proxy.js
+@@ -89,7 +89,8 @@ function onServerConnection (stream) {
+   this._node._connecting.set(alias, stream)
+ 
+   const onError = (err) => {
+-    this._protocol.destroy.send({ alias, error: err.message })
++    // Patched (passersby): was missing paired:true, which threw and crashed the relay.
++    this._protocol.destroy.send({ paired: true, alias, error: err.message })
+   }
+ 
+   const onClose = () => {
+diff --git a/node_modules/@hyperswarm/dht-relay/lib/signee-proxy.js b/node_modules/@hyperswarm/dht-relay/lib/signee-proxy.js
+index eb7b7ea..34274e2 100644
+--- a/node_modules/@hyperswarm/dht-relay/lib/signee-proxy.js
++++ b/node_modules/@hyperswarm/dht-relay/lib/signee-proxy.js
+@@ -16,7 +16,8 @@ module.exports = {
+   SigneeProxy
+ }
+ 
+-function signAnnounce (target, token, peerId, { peer: relayAddresses }) {
++// Patched (passersby): hyperdht passes ann = { peer: { publicKey, relayAddresses } }.
++function signAnnounce (target, token, peerId, { peer: { relayAddresses } }) {
+   const id = nextId()
+ 
+   this._protocol.signAnnounce.send({
+@@ -32,7 +33,7 @@ function signAnnounce (target, token, peerId, { peer: relayAddresses }) {
+   })
+ }
+ 
+-function signUnannounce (target, token, peerId, { peer: relayAddresses }) {
++function signUnannounce (target, token, peerId, { peer: { relayAddresses } }) {
+   const id = nextId()
+ 
+   this._protocol.signUnannounce.send({

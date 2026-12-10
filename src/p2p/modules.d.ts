@@ -1,0 +1,8 @@
+declare module 'hyperswarm'
+declare module 'protomux'
+declare module 'compact-encoding'
+declare module 'hypercore-crypto'
+declare module 'b4a'
+declare module '@hyperswarm/dht-relay'
+declare module '@hyperswarm/dht-relay/ws'
+declare module 'hyperdht/testnet.js'
