@@ -2,6 +2,8 @@
 
 **Talk to a random stranger, in the browser, peer to peer.** No accounts, no chat server, no history. Your tab finds another tab on Holepunch's distributed hash table, the two pair up without a matchmaker, and every word travels end-to-end encrypted with keys that never leave the page.
 
+**Live:** https://passersby.usereef.xyz (the relay runs on a Mac mini behind a Cloudflare tunnel) · also on Vercel: https://passersby.vercel.app
+
 It's a rebuild of the classic "talk to a stranger" site (queue, typing indicator, Next, "find someone new") on the Holepunch stack, made to run as a plain website rather than a Pear or desktop app.
 
 ![Passersby landing page](docs/01-landing.png)
