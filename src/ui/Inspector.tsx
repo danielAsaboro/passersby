@@ -1,8 +1,9 @@
-import type { Snapshot } from '../p2p/store.ts'
+import { useStranger } from '../p2p/store.ts'
 
 // A live look under the hood: what the browser is actually doing on the
 // Holepunch stack right now.
-export function Inspector({ s, onClose }: { s: Snapshot; onClose: () => void }) {
+export function Inspector({ onClose }: { onClose: () => void }) {
+  const s = useStranger((s) => ({ relayUrl: s.relayUrl, phase: s.phase, stranger: s.stranger, me: s.me, room: s.room, peers: s.peers, freePeers: s.freePeers, chats: s.chats, log: s.log }))
   const relayHost = safeHost(s.relayUrl)
   const live = s.phase === 'chatting'
   return (

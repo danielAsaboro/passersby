@@ -1,17 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { stranger, useStranger, type Snapshot } from '../p2p/store.ts'
+import { stranger, useStranger } from '../p2p/store.ts'
 import { Mark } from './Logo.tsx'
 import { Inspector } from './Inspector.tsx'
 
 const MAX = 500
 
 export function Chat({ onHome }: { onHome: () => void }) {
-  const s = useStranger()
+  const phase = useStranger((s) => s.phase)
   const [inspector, setInspector] = useState(() => window.innerWidth > 1100)
   const [confirmNext, setConfirmNext] = useState(false)
 
   const next = () => {
-    if (s.phase === 'chatting' && !confirmNext) {
+    if (phase === 'chatting' && !confirmNext) {
       setConfirmNext(true)
       return
     }
@@ -35,8 +35,8 @@ export function Chat({ onHome }: { onHome: () => void }) {
   }, [confirmNext])
 
   useEffect(() => {
-    document.title = s.phase === 'chatting' ? 'Talking to a stranger · Passersby' : 'Passersby'
-  }, [s.phase])
+    document.title = phase === 'chatting' ? 'Talking to a stranger · Passersby' : 'Passersby'
+  }, [phase])
 
   return (
     <div className={`app ${inspector ? 'with-inspector' : ''}`}>
@@ -47,7 +47,7 @@ export function Chat({ onHome }: { onHome: () => void }) {
           <button className="brand-btn" onClick={onHome} aria-label="Passersby home">
             <Mark size={26} />
           </button>
-          <Presence s={s} />
+          <Presence />
           <div className="head-actions">
             <button
               className={`icon-btn ${inspector ? 'on' : ''}`}
@@ -59,25 +59,26 @@ export function Chat({ onHome }: { onHome: () => void }) {
               <span className="hide-sm">Network</span>
             </button>
             <button
-              className={`btn ${confirmNext ? 'btn-danger' : s.phase === 'chatting' ? 'btn-quiet' : 'btn-primary'}`}
+              className={`btn ${confirmNext ? 'btn-danger' : phase === 'chatting' ? 'btn-quiet' : 'btn-primary'}`}
               onClick={next}
-              disabled={s.phase === 'connecting' || s.phase === 'searching' || s.phase === 'idle' || s.phase === 'offline'}
+              disabled={phase === 'connecting' || phase === 'searching' || phase === 'idle' || phase === 'offline'}
             >
-              {confirmNext ? 'Really leave?' : s.phase === 'chatting' ? 'Next' : 'New stranger'}
+              {confirmNext ? 'Really leave?' : phase === 'chatting' ? 'Next' : 'New stranger'}
               <kbd>esc</kbd>
             </button>
           </div>
         </header>
 
-        <Thread s={s} />
-        <Footer s={s} />
+        <Thread />
+        <Footer />
       </section>
-      {inspector && <Inspector s={s} onClose={() => setInspector(false)} />}
+      {inspector && <Inspector onClose={() => setInspector(false)} />}
     </div>
   )
 }
 
-function Presence({ s }: { s: Snapshot }) {
+function Presence() {
+  const s = useStranger((s) => ({ phase: s.phase, stranger: s.stranger, peers: s.peers, freePeers: s.freePeers }))
   const label = {
     idle: 'Starting',
     connecting: 'Reaching the relay',
@@ -109,7 +110,8 @@ function Presence({ s }: { s: Snapshot }) {
   )
 }
 
-function Thread({ s }: { s: Snapshot }) {
+export function Thread() {
+  const s = useStranger((s) => ({ phase: s.phase, messages: s.messages, strangerTyping: s.strangerTyping, pairedAt: s.pairedAt }))
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
 
@@ -123,7 +125,7 @@ function Thread({ s }: { s: Snapshot }) {
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
   }
 
-  if (s.phase === 'connecting' || s.phase === 'searching' || s.phase === 'idle') return <Searching s={s} />
+  if (s.phase === 'connecting' || s.phase === 'searching' || s.phase === 'idle') return <Searching />
   if (s.phase === 'offline') return <Offline />
 
   return (
@@ -165,7 +167,8 @@ function Thread({ s }: { s: Snapshot }) {
   )
 }
 
-function Searching({ s }: { s: Snapshot }) {
+function Searching() {
+  const s = useStranger((s) => ({ phase: s.phase, log: s.log }))
   return (
     <div className="searching">
       <div className="radar" aria-hidden="true">
@@ -207,7 +210,8 @@ function Offline() {
   )
 }
 
-function Footer({ s }: { s: Snapshot }) {
+function Footer() {
+  const s = useStranger((s) => ({ phase: s.phase, leftBy: s.leftBy }))
   const [text, setText] = useState('')
   const area = useRef<HTMLTextAreaElement>(null)
   const typingOn = useRef(false)
