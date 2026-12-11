@@ -9,7 +9,8 @@
     "start": "node server/relay.mjs",
     "test": "tsx test/e2e.ts && node test/shim-check.mjs && SODIUM_JS=1 tsx --require ./test/sodium-js.cjs test/e2e.ts",
     "postinstall": "patch-package",
-    "test:remote": "tsx test/e2e-remote.ts"
+    "test:remote": "tsx test/e2e-remote.ts",
+    "test:loop": "tsx test/pair-loop.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",

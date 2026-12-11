@@ -86,6 +86,10 @@ export const stranger = {
   }
 }
 
+// Closing the tab: say goodbye to the stranger and withdraw our lobby record
+// right away, instead of leaving them to time out.
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => { net?.destroy() })
+
 export function useStranger(): Snapshot {
   return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f) }, () => snap)
 }

@@ -22,12 +22,21 @@ import Hyperswarm from 'hyperswarm'
 import RelayedDHT from '@hyperswarm/dht-relay'
 import RelayStream from '@hyperswarm/dht-relay/ws'
 
-export const LOBBY = crypto.hash(b4a.from('passersby/lobby/v1'))
+// The lobby topic rotates every few minutes. DHT announcements outlive the tab
+// that made them (a closed tab's record lingers for up to ~20 minutes), and
+// every dead record costs a connection attempt that times out. Rotating the
+// topic means a searcher only ever sees records from the last window or two.
+export const LOBBY_WINDOW_MS = 3 * 60_000
+export function lobbyTopic(window: number) {
+  return crypto.hash(b4a.from(`passersby/lobby/v2/${window}`))
+}
+export const LOBBY = lobbyTopic(0) // kept for tests/tools; the app uses the rotating topic
 const LOBBY_PROTOCOL = 'passersby/lobby/v1'
 const CHAT_PROTOCOL = 'passersby/chat/v1'
 const PROPOSE_TIMEOUT = 6000
 const SKIP_MS = 90_000
 const GRACE_MS = 5000
+const SWEEP_MS = 3000
 const MAX_LEN = 500
 
 export type Phase = 'connecting' | 'searching' | 'chatting' | 'left' | 'offline'
@@ -104,7 +113,7 @@ export class Passersby extends EventEmitter {
       keyPair: this.keyPair,
       custodial: (globalThis as any).PASSERSBY_CUSTODIAL === true
     })
-    this.swarm = new Hyperswarm({ dht: this.dht, keyPair: this.keyPair, maxPeers: 24 })
+    this.swarm = new Hyperswarm({ dht: this.dht, keyPair: this.keyPair, maxPeers: 128, maxParallel: 32 })
     this.swarm.on('connection', (conn: any, info: any) => this.onConnection(conn, info))
     ;(globalThis as any).__passersby = this
     this.swarm.on('update', () => this.emitUpdate())
@@ -114,14 +123,111 @@ export class Passersby extends EventEmitter {
     this.search()
   }
 
+  // ---- lobby topic ---------------------------------------------------------
+
+  private lobbyTopics = new Map<number, Buffer>()
+  private announced = new Set<number>()
+  private lobbyTimer: ReturnType<typeof setTimeout> | null = null
+
+  private currentWindow() {
+    return Math.floor(Date.now() / LOBBY_WINDOW_MS)
+  }
+
+  private joinLobby() {
+    const w = this.currentWindow()
+    // Announce in the current window. Early in a window, also look (without
+    // announcing) in the previous one, where most of the live peers still are.
+    this.joinWindow(w, true)
+    const into = Date.now() - w * LOBBY_WINDOW_MS
+    if (into < 45_000) this.joinWindow(w - 1, false)
+    for (const old of this.lobbyTopics.keys()) if (old < w - 1 || (old === w - 1 && into >= 45_000)) this.leaveWindow(old)
+    if (this.lobbyTimer) clearTimeout(this.lobbyTimer)
+    const next = into < 45_000 ? 45_000 - into : LOBBY_WINDOW_MS - into
+    this.lobbyTimer = setTimeout(() => {
+      if (this.state.kind === 'free' || this.state.kind === 'proposing') this.joinLobby()
+    }, next + 50)
+  }
+
+  private joinWindow(w: number, announce: boolean) {
+    if (this.lobbyTopics.has(w)) return
+    const topic = lobbyTopic(w)
+    this.lobbyTopics.set(w, topic)
+    this.swarm.join(topic, { server: announce, client: true })
+    if (announce) this.announced.add(w)
+    if (announce) this.log('lobby', `Announcing on lobby topic ${hex(topic).slice(0, 8)}…`)
+  }
+
+  private leaveWindow(w: number) {
+    const topic = this.lobbyTopics.get(w)
+    if (!topic) return
+    this.lobbyTopics.delete(w)
+    this.swarm.leave(topic).catch(() => {})
+    // Hyperswarm only unannounces when its query reported closest nodes, which
+    // the relayed DHT never does, so withdraw our record ourselves. Each DHT
+    // node asks this tab to sign the unannounce, so it only works while we're
+    // alive; a closed tab's record is left to expire, which the rotating topic
+    // keeps cheap.
+    if (this.announced.delete(w)) this.dht.unannounce(topic, this.keyPair).catch(() => {})
+  }
+
+  // Hyperswarm only re-runs a topic lookup every ~10 minutes. Two tabs that
+  // open within a second of each other both look before the other has
+  // announced, and then wait forever. While we're searching, look again every
+  // few seconds and dial anyone new directly.
+  private sweeping = false
+  private sweepTimer: ReturnType<typeof setInterval> | null = null
+  private dialed = new Map<string, number>()
+
+  private startSweeping() {
+    if (this.sweepTimer) return
+    setTimeout(() => this.sweep(), 1500) // right after our own announce lands
+    this.sweepTimer = setInterval(() => this.sweep(), SWEEP_MS)
+  }
+
+  private stopSweeping() {
+    if (this.sweepTimer) clearInterval(this.sweepTimer)
+    this.sweepTimer = null
+  }
+
+  private async sweep() {
+    if (this.state.kind !== 'free' || this.sweeping) return
+    this.sweeping = true
+    try {
+      for (const topic of this.lobbyTopics.values()) {
+        for await (const data of this.dht.lookup(topic)) {
+          for (const peer of data.peers || []) {
+            const key = hex(peer.publicKey)
+            if (key === this.myKey || this.peers.has(key) || this.skipped(key)) continue
+            const last = this.dialed.get(key) || 0
+            if (Date.now() - last < 30_000) continue
+            this.dialed.set(key, Date.now())
+            this.swarm.joinPeer(peer.publicKey)
+            setTimeout(() => this.swarm.leavePeer(peer.publicKey), 12_000)
+          }
+        }
+      }
+    } catch {
+      // a failed lookup just waits for the next sweep
+    } finally {
+      this.sweeping = false
+    }
+  }
+
+  private leaveLobby() {
+    this.stopSweeping()
+    if (this.lobbyTimer) clearTimeout(this.lobbyTimer)
+    this.lobbyTimer = null
+    for (const w of [...this.lobbyTopics.keys()]) this.leaveWindow(w)
+  }
+
   // ---- public actions ------------------------------------------------------
 
   search() {
     if (this.state.kind === 'paired') this.leave()
     this.setState({ kind: 'free' })
     this.setPhase('searching')
-    this.swarm.join(LOBBY, { server: true, client: true })
-    this.log('lobby', `Announcing on lobby topic ${hex(LOBBY).slice(0, 8)}…`)
+    this.joinLobby()
+    this.startSweeping()
     this.broadcastStatus()
     this.tryMatch()
   }
@@ -158,6 +264,7 @@ export class Passersby extends EventEmitter {
   async destroy() {
     this.closing = true
     this.leave()
+    this.leaveLobby()
     await this.swarm?.destroy().catch(() => {})
     try { this.ws?.close() } catch {}
   }
@@ -299,7 +406,7 @@ export class Passersby extends EventEmitter {
     this.openChat(peer, room)
     this.broadcastStatus()
     // Stop advertising in the lobby while we're talking.
-    this.swarm.leave(LOBBY).catch(() => {})
+    this.leaveLobby()
     this.log('paired', `Room ${room.slice(0, 6)}… open with ${peer.key.slice(0, 6)}…`)
     this.setPhase('chatting')
     this.emit('paired', { stranger: peer.key.slice(0, 6), room: room.slice(0, 8) })

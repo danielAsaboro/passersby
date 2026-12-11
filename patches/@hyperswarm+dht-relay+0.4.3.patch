@@ -28,11 +28,116 @@ index 0e96702..9e9a0fc 100644
      peerId.encode(state, m.id)
      ipv4Address.encode(state, m)
    },
+diff --git a/node_modules/@hyperswarm/dht-relay/lib/handshake-proxy.js b/node_modules/@hyperswarm/dht-relay/lib/handshake-proxy.js
+index 6f3957d..3c98775 100644
+--- a/node_modules/@hyperswarm/dht-relay/lib/handshake-proxy.js
++++ b/node_modules/@hyperswarm/dht-relay/lib/handshake-proxy.js
+@@ -15,7 +15,29 @@ class HandshakeProxy {
+     this._remoteId = null
+     this._holepunchSecret = null
+ 
+-    this._onNoiseReply = null
++    // Patched (passersby): hyperdht runs up to 3 connectThroughNode calls in
++    // parallel, so send/recv can overlap. The original single _onNoiseReply slot
++    // let a second call overwrite the first one's resolver, which then never
++    // settled and hung hyperdht's connect semaphore forever. Replies arrive in
++    // order over the WebSocket, so keep a FIFO, and time out instead of hanging.
++    this._pending = []
++    this._dead = false
++    this._onNoiseReply = onNoiseReply.bind(this)
++  }
++
++  _wait (onReply) {
++    if (this._dead) return Promise.reject(new Error('Handshake failed'))
++    return new Promise((resolve, reject) => {
++      const entry = { onReply, resolve, reject, timer: null }
++      entry.timer = setTimeout(() => this._fail(new Error('Handshake timed out')), HANDSHAKE_TIMEOUT)
++      this._pending.push(entry)
++    })
++  }
++
++  _fail (err) {
++    this._dead = true
++    this._node._handshakes.delete(this._id)
++    for (const e of this._pending.splice(0)) { clearTimeout(e.timer); e.reject(err) }
+   }
+ 
+   send (payload) {
+@@ -26,9 +48,7 @@ class HandshakeProxy {
+       payload: encode(noisePayload, payload)
+     })
+ 
+-    return new Promise((resolve, reject) => {
+-      this._onNoiseReply = onNoiseSendReply.bind(this, resolve, reject)
+-    })
++    return this._wait(onNoiseSendReply)
+   }
+ 
+   recv (payload) {
+@@ -39,9 +59,7 @@ class HandshakeProxy {
+       payload
+     })
+ 
+-    return new Promise((resolve, reject) => {
+-      this._onNoiseReply = onNoiseReceiveReply.bind(this, resolve, reject)
+-    })
++    return this._wait(onNoiseReceiveReply)
+   }
+ 
+   final () {
+@@ -60,9 +78,21 @@ module.exports = {
+   HandshakeProxy
+ }
+ 
+-function onNoiseSendReply (resolve, reject, message) {
+-  this._onNoiseReply = null
++const HANDSHAKE_TIMEOUT = 10000
++
++function onNoiseReply (message) {
++  const entry = this._pending.shift()
++  if (!entry) return
++  clearTimeout(entry.timer)
++  // An empty payload is the browser saying it could not process the message.
++  if (!message.payload || message.payload.length === 0) {
++    entry.reject(new Error('Handshake denied'))
++    return this._fail(new Error('Handshake denied'))
++  }
++  entry.onReply.call(this, entry.resolve, entry.reject, message)
++}
+ 
++function onNoiseSendReply (resolve, reject, message) {
+   if (message.remotePublicKey) {
+     this._remotePublicKey = message.remotePublicKey
+   }
+@@ -76,8 +106,6 @@ function onNoiseSendReply (resolve, reject, message) {
+ }
+ 
+ function onNoiseReceiveReply (resolve, reject, message) {
+-  this._onNoiseReply = null
+-
+   if (message.remotePublicKey) {
+     this._remotePublicKey = message.remotePublicKey
+   }
+@@ -87,11 +115,7 @@ function onNoiseReceiveReply (resolve, reject, message) {
+     this._holepunchSecret = message.holepunchSecret
+   }
+ 
+-  if (message.payload.length === 0) {
+-    this._node._handshakes.delete(this._id)
+-
+-    reject(new Error('Handshake denied'))
+-  } else {
+-    resolve({ id: message.id, ...decode(noisePayload, message.payload) })
+-  }
++  let payload
++  try { payload = decode(noisePayload, message.payload) } catch (err) { return reject(err) }
++  resolve({ id: message.id, ...payload })
+ }
 diff --git a/node_modules/@hyperswarm/dht-relay/lib/handshake.js b/node_modules/@hyperswarm/dht-relay/lib/handshake.js
-index e0d9f12..b3b2a64 100644
+index e0d9f12..c145994 100644
 --- a/node_modules/@hyperswarm/dht-relay/lib/handshake.js
 +++ b/node_modules/@hyperswarm/dht-relay/lib/handshake.js
-@@ -100,10 +100,20 @@ function onNoise (payload) {
+@@ -100,10 +100,26 @@ function onNoise (payload) {
    })
  }
  
@@ -50,10 +155,70 @@ index e0d9f12..b3b2a64 100644
 +  let payload
 +  try { payload = this._handshake.recv(message.payload) } catch (err) { return onBadNoise.call(this, err) }
 +  this._onNoise(payload)
+ }
++
++// Always answer, so the relay's FIFO of pending handshake calls stays aligned
++// and its connect fails fast (and gets retried) instead of hanging.
++function onBadNoise (err) {
++  // A completed handshake is still needed when the stream opens (stream.js).
++  if (!this._handshake.complete) this._node._handshakes.delete(this._id)
++  this._protocol.noiseReply.send({ id: this._id, payload: EMPTY, isInitiator: true, complete: false })
 +}
 +
-+function onBadNoise (err) {
-+  this._node._handshakes.delete(this._id)
++const EMPTY = buffer.alloc(0)
+diff --git a/node_modules/@hyperswarm/dht-relay/lib/node.js b/node_modules/@hyperswarm/dht-relay/lib/node.js
+index 9ee8ef9..151e6d5 100644
+--- a/node_modules/@hyperswarm/dht-relay/lib/node.js
++++ b/node_modules/@hyperswarm/dht-relay/lib/node.js
+@@ -1,4 +1,5 @@
+ const EventEmitter = require('events')
++const buffer = require('b4a')
+ const SecretStream = require('@hyperswarm/secret-stream')
+ 
+ const { Handshake } = require('./handshake')
+@@ -393,22 +394,34 @@ function onNoiseSend (message) {
+       this._handshakes.set(message.id, handshake)
+ 
+       handshake._onNoiseSend(message)
++    } else {
++      noHandshake.call(this, message)
+     }
+   } else {
+     const handshake = this._handshakes.get(message.id)
+ 
+     if (handshake) {
+       handshake._onNoiseSend(message)
++    } else {
++      noHandshake.call(this, message)
+     }
+   }
+ }
+ 
++// Patched (passersby): reply even when the handshake is unknown, so the relay
++// never waits forever on a message we dropped.
++function noHandshake (message) {
++  this._protocol.noiseReply.send({ id: message.id, payload: buffer.alloc(0), isInitiator: true, complete: false })
++}
++
+ function onNoiseReceive (message) {
+   if (message.isInitiator) {
+     const handshake = this._handshakes.get(message.id)
+ 
+     if (handshake) {
+       handshake._onNoiseReceive(message)
++    } else {
++      noHandshake.call(this, message)
+     }
+   } else {
+     const server = this._servers.get(message.serverAlias)
+@@ -427,6 +440,8 @@ function onNoiseReceive (message) {
+       this._handshakes.set(message.id, handshake)
+ 
+       handshake._onNoiseReceive(message)
++    } else {
++      noHandshake.call(this, message)
+     }
+   }
  }
 diff --git a/node_modules/@hyperswarm/dht-relay/lib/server-proxy.js b/node_modules/@hyperswarm/dht-relay/lib/server-proxy.js
 index 064f1b5..5d4a0aa 100644

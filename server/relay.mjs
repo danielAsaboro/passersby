@@ -23,6 +23,7 @@ const MAX_CLIENTS = Number(process.env.MAX_CLIENTS || 500)
 
 export function startRelay({ port = PORT, host = HOST, bootstrap, dist = DIST, quiet = false } = {}) {
   const dht = new DHT(bootstrap ? { bootstrap } : {})
+  if (process.env.RELAY_DEBUG) instrument(dht)
   const clients = new Set()
   const log = (...a) => { if (!quiet) console.log(new Date().toISOString(), ...a) }
 
@@ -59,6 +60,37 @@ export function startRelay({ port = PORT, host = HOST, bootstrap, dist = DIST, q
       })
     })
   })
+}
+
+// RELAY_DEBUG=1: log every DHT connection the relay makes for a browser, with
+// timings and the error that ended it. For diagnosing pairing stalls.
+function instrument (dht) {
+  const short = (k) => (k ? Buffer.from(k).toString('hex').slice(0, 6) : '?')
+  const t0 = Date.now()
+  const ts = () => ((Date.now() - t0) / 1000).toFixed(1).padStart(7)
+  const connect = dht.connect.bind(dht)
+  dht.connect = (pk, opts = {}) => {
+    const s = connect(pk, opts)
+    const from = short(opts.keyPair && opts.keyPair.publicKey)
+    const start = Date.now()
+    console.log(ts(), 'connect', from, '->', short(pk))
+    s.once('open', () => console.log(ts(), 'connect OPEN', from, '->', short(pk), Date.now() - start + 'ms'))
+    s.once('error', (e) => console.log(ts(), 'connect ERR ', from, '->', short(pk), e.code || e.message, Date.now() - start + 'ms'))
+    s.once('close', () => console.log(ts(), 'connect close', from, '->', short(pk)))
+    return s
+  }
+  const createServer = dht.createServer.bind(dht)
+  dht.createServer = (opts, onconn) => {
+    const server = createServer(opts, onconn)
+    server.on('connection', (s) => {
+      const me = short(server.publicKey)
+      console.log(ts(), 'server CONN', me, '<-', short(s.remotePublicKey))
+      s.once('open', () => console.log(ts(), 'server OPEN', me, '<-', short(s.remotePublicKey)))
+      s.once('error', (e) => console.log(ts(), 'server ERR ', me, '<-', short(s.remotePublicKey), e.code || e.message))
+    })
+    server.once('listening', () => console.log(ts(), 'listening', short(server.publicKey)))
+    return server
+  }
 }
 
 const TYPES = {
