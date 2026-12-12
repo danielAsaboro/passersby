@@ -1,5 +1,7 @@
 # Passersby
 
+[![ci](https://github.com/danielAsaboro/passersby/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/danielAsaboro/passersby/actions/workflows/ci.yml?query=branch%3Amain)
+
 **Talk to a random stranger, in the browser, peer to peer.** No accounts, no chat server, no history. Your tab finds another tab on Holepunch's distributed hash table, the two pair up without a matchmaker, and every word travels end-to-end encrypted with keys that never leave the page.
 
 **Live:** https://passersby.usereef.xyz (the relay runs on a Mac mini behind a Cloudflare tunnel) · also on Vercel: https://passersby.vercel.app
