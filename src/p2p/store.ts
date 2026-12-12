@@ -180,6 +180,49 @@ export const ui = {
   closeInspector() { uiStore.setState({ inspectorOpen: false }, false, 'ui/closeInspector') }
 }
 
+// Dev and perf builds only (see main.tsx): an offline session with N synthetic
+// messages, for measuring the thread. Everything goes through the same events
+// the network would fire, so it exercises the real store paths. Production
+// builds never reference this, so it is tree-shaken out.
+const inertNet = (): Net => ({
+  myKey: 'f0'.repeat(32),
+  state: { kind: 'idle' },
+  on: () => undefined,
+  start: async () => {},
+  send: () => false,
+  setTyping: () => {},
+  search: () => {},
+  leave: () => {},
+  destroy: async () => {}
+})
+
+export const synthetic = {
+  // Takes over this tab's session: no relay socket is opened.
+  async seed(n: number) {
+    if (!net) makeNet = inertNet
+    await stranger.start()
+    const words = 'so where are you from honestly I have never talked to anyone this way before and it is a little strange but nice'.split(' ')
+    const t0 = Date.now() - n * 1000
+    const messages: ChatMessage[] = Array.from({ length: n }, (_, i) => ({
+      id: `syn${i}`,
+      // Runs of one to three messages per side, like a real conversation.
+      from: (i % 7 < 3 ? 'me' : 'stranger'),
+      text: words.slice(i % 11, (i % 11) + 3 + ((i * 7) % 17)).join(' ') + ` #${i}`,
+      at: t0 + i * 1000
+    }))
+    net!.state = { kind: 'paired', peer: { key: 'e1'.repeat(32) }, room: 'd2'.repeat(32) }
+    on.paired()
+    on.phaseChanged('chatting')
+    session({ messages }, false, 'synthetic/seed')
+  },
+  receive(text: string, from: ChatMessage['from'] = 'stranger') {
+    on.messageReceived({ id: `syn${Date.now()}-${Math.random()}`, from, text, at: Date.now() })
+  },
+  typing(on_: boolean) { on.strangerTyping(on_) },
+  log(text: string) { on.logged({ kind: 'dht', text, at: Date.now() }) },
+  lobby(peers: number, free: number) { on.lobbyUpdated({ peers, free }) }
+}
+
 // Closing the tab: say goodbye to the stranger and withdraw our lobby record
 // right away, instead of leaving them to time out.
 if (typeof window !== 'undefined') window.addEventListener('pagehide', () => { net?.destroy() })
