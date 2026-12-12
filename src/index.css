@@ -223,7 +223,7 @@ kbd {
 .landing-foot { max-width: 1120px; width: 100%; margin: auto auto 0; padding: 24px 0 32px; display: flex; gap: 10px; align-items: center; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); }
 
 /* ---------- app shell ---------- */
-.app { position: relative; height: 100%; display: grid; grid-template-columns: 1fr; }
+.app { position: relative; height: 100%; display: grid; grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
 .app.with-inspector { grid-template-columns: 1fr 380px; }
 .chat-pane { position: relative; z-index: 1; display: flex; flex-direction: column; min-width: 0; height: 100%; }
 .chat-head {
@@ -249,7 +249,7 @@ kbd {
 .head-actions { display: flex; gap: 6px; align-items: center; }
 
 /* ---------- thread ---------- */
-.thread { flex: 1; overflow-y: auto; scroll-behavior: smooth; overscroll-behavior: contain; }
+.thread { flex: 1; min-height: 0; overflow-y: auto; scroll-behavior: smooth; overscroll-behavior: contain; }
 .thread-inner { max-width: 760px; margin: 0 auto; padding: 32px clamp(14px, 3vw, 28px) 20px; display: flex; flex-direction: column; }
 .met { text-align: center; margin: 8px 0 28px; color: var(--text-2); animation: rise 0.5s var(--ease); }
 .met p { margin: 14px 0 6px; font-size: 15px; font-weight: 560; color: var(--text); }
