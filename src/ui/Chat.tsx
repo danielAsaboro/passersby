@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { stranger, useStranger } from '../p2p/store.ts'
+import { stranger, ui, useInspectorOpen, useLeftBy, useLobby, useLog, usePhase, useStrangerKey, useThread } from '../p2p/store.ts'
 import { Mark } from './Logo.tsx'
 import { Inspector } from './Inspector.tsx'
 
 const MAX = 500
 
 export function Chat({ onHome }: { onHome: () => void }) {
-  const phase = useStranger((s) => s.phase)
-  const [inspector, setInspector] = useState(() => window.innerWidth > 1100)
+  const phase = usePhase()
+  const inspector = useInspectorOpen()
   const [confirmNext, setConfirmNext] = useState(false)
 
   const next = () => {
@@ -51,7 +51,7 @@ export function Chat({ onHome }: { onHome: () => void }) {
           <div className="head-actions">
             <button
               className={`icon-btn ${inspector ? 'on' : ''}`}
-              onClick={() => setInspector((v) => !v)}
+              onClick={ui.toggleInspector}
               aria-pressed={inspector}
               title="Show the network"
             >
@@ -72,13 +72,15 @@ export function Chat({ onHome }: { onHome: () => void }) {
         <Thread />
         <Footer />
       </section>
-      {inspector && <Inspector onClose={() => setInspector(false)} />}
+      {inspector && <Inspector onClose={ui.closeInspector} />}
     </div>
   )
 }
 
 function Presence() {
-  const s = useStranger((s) => ({ phase: s.phase, stranger: s.stranger, peers: s.peers, freePeers: s.freePeers }))
+  const phase = usePhase()
+  const key = useStrangerKey()
+  const { peers, freePeers } = useLobby()
   const label = {
     idle: 'Starting',
     connecting: 'Reaching the relay',
@@ -86,20 +88,20 @@ function Presence() {
     chatting: 'Stranger',
     left: 'Chat ended',
     offline: 'Relay unreachable'
-  }[s.phase]
+  }[phase]
   return (
     <div className="presence">
-      <span className="status-dot" data-phase={s.phase} />
+      <span className="status-dot" data-phase={phase} />
       <div>
         <strong>{label}</strong>
         <small>
-          {s.phase === 'chatting' && s.stranger ? (
+          {phase === 'chatting' && key ? (
             <>
-              <code>{s.stranger.slice(0, 8)}</code> · end-to-end encrypted
+              <code>{key.slice(0, 8)}</code> · end-to-end encrypted
             </>
-          ) : s.phase === 'searching' ? (
-            `${s.freePeers} free of ${s.peers} peer${s.peers === 1 ? '' : 's'} in view`
-          ) : s.phase === 'offline' ? (
+          ) : phase === 'searching' ? (
+            `${freePeers} free of ${peers} peer${peers === 1 ? '' : 's'} in view`
+          ) : phase === 'offline' ? (
             'Check your connection'
           ) : (
             'Peer to peer, no chat server'
@@ -111,7 +113,8 @@ function Presence() {
 }
 
 export function Thread() {
-  const s = useStranger((s) => ({ phase: s.phase, messages: s.messages, strangerTyping: s.strangerTyping, pairedAt: s.pairedAt }))
+  const phase = usePhase()
+  const s = useThread()
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
 
@@ -125,8 +128,8 @@ export function Thread() {
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
   }
 
-  if (s.phase === 'connecting' || s.phase === 'searching' || s.phase === 'idle') return <Searching />
-  if (s.phase === 'offline') return <Offline />
+  if (phase === 'connecting' || phase === 'searching' || phase === 'idle') return <Searching />
+  if (phase === 'offline') return <Offline />
 
   return (
     <div className="thread" ref={ref} onScroll={onScroll} aria-live="polite">
@@ -155,7 +158,7 @@ export function Thread() {
             </div>
           )
         })}
-        {s.strangerTyping && s.phase === 'chatting' && (
+        {s.strangerTyping && phase === 'chatting' && (
           <div className="bubble-row stranger first last">
             <div className="bubble typing" aria-label="Stranger is typing">
               <i /><i /><i />
@@ -168,7 +171,8 @@ export function Thread() {
 }
 
 function Searching() {
-  const s = useStranger((s) => ({ phase: s.phase, log: s.log }))
+  const phase = usePhase()
+  const log = useLog()
   return (
     <div className="searching">
       <div className="radar" aria-hidden="true">
@@ -178,14 +182,14 @@ function Searching() {
         <span className="orb warm center" />
         <span className="orbit-arm"><span className="orb cool" /></span>
       </div>
-      <h2>{s.phase === 'searching' ? 'Looking for someone' : 'Reaching the network'}</h2>
+      <h2>{phase === 'searching' ? 'Looking for someone' : 'Reaching the network'}</h2>
       <p>
-        {s.phase === 'searching'
+        {phase === 'searching'
           ? "You'll be connected the moment another person is free. Keep this tab open."
           : 'Opening a line to the relay and handing it your public key, never your secret one.'}
       </p>
       <ol className="trail">
-        {s.log.slice(-4).map((l) => (
+        {log.slice(-4).map((l) => (
           <li key={l.at + l.text} className={l.kind}>
             <span className="trail-dot" />
             {l.text}
@@ -211,12 +215,13 @@ function Offline() {
 }
 
 function Footer() {
-  const s = useStranger((s) => ({ phase: s.phase, leftBy: s.leftBy }))
+  const phase = usePhase()
+  const leftBy = useLeftBy()
   const [text, setText] = useState('')
   const area = useRef<HTMLTextAreaElement>(null)
   const typingOn = useRef(false)
   const idle = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const enabled = s.phase === 'chatting'
+  const enabled = phase === 'chatting'
 
   useEffect(() => {
     if (enabled) area.current?.focus()
@@ -252,11 +257,11 @@ function Footer() {
     }
   }
 
-  if (s.phase === 'left') {
+  if (phase === 'left') {
     return (
       <div className="ended">
         <div>
-          <strong>{s.leftBy === 'me' ? 'You left the chat.' : 'The stranger left.'}</strong>
+          <strong>{leftBy === 'me' ? 'You left the chat.' : 'The stranger left.'}</strong>
           <span>They're gone for good. No history, no way back.</span>
         </div>
         <button className="btn btn-primary" onClick={() => stranger.next()} autoFocus>

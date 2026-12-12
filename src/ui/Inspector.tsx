@@ -1,11 +1,14 @@
-import { useStranger } from '../p2p/store.ts'
+import { useLobby, useLog, usePhase, useSessionFacts } from '../p2p/store.ts'
 
 // A live look under the hood: what the browser is actually doing on the
 // Holepunch stack right now.
 export function Inspector({ onClose }: { onClose: () => void }) {
-  const s = useStranger((s) => ({ relayUrl: s.relayUrl, phase: s.phase, stranger: s.stranger, me: s.me, room: s.room, peers: s.peers, freePeers: s.freePeers, chats: s.chats, log: s.log }))
+  const phase = usePhase()
+  const s = useSessionFacts()
+  const { peers, freePeers } = useLobby()
+  const log = useLog()
   const relayHost = safeHost(s.relayUrl)
-  const live = s.phase === 'chatting'
+  const live = phase === 'chatting'
   return (
     <aside className="inspector" aria-label="Network inspector">
       <header>
@@ -17,10 +20,10 @@ export function Inspector({ onClose }: { onClose: () => void }) {
 
       <div className="path" data-live={live}>
         <Node tone="warm" title="You" sub="this tab" />
-        <Link label="WebSocket" sub="dht-relay protocol" active={s.phase !== 'offline' && s.phase !== 'idle'} />
+        <Link label="WebSocket" sub="dht-relay protocol" active={phase !== 'offline' && phase !== 'idle'} />
         <Node tone="relay" title="Relay" sub={relayHost} />
-        <Link label="UDP" sub="HyperDHT" active={s.phase !== 'offline' && s.phase !== 'idle'} />
-        <Node tone="cool" title={live ? 'Stranger' : 'Lobby'} sub={live ? short(s.stranger) : `${s.peers} peer${s.peers === 1 ? '' : 's'}`} />
+        <Link label="UDP" sub="HyperDHT" active={phase !== 'offline' && phase !== 'idle'} />
+        <Node tone="cool" title={live ? 'Stranger' : 'Lobby'} sub={live ? short(s.stranger) : `${peers} peer${peers === 1 ? '' : 's'}`} />
         <div className={`e2e ${live ? 'on' : ''}`}>
           <span>Noise end-to-end, relay sees ciphertext only</span>
         </div>
@@ -31,13 +34,13 @@ export function Inspector({ onClose }: { onClose: () => void }) {
         <Fact k="Secret key" v="stays in this tab (non-custodial)" />
         <Fact k="Stranger" v={live ? short(s.stranger, 16) : '—'} mono />
         <Fact k="Room channel" v={live && s.room ? `passersby/chat/v1 · ${s.room.slice(0, 10)}` : '—'} mono />
-        <Fact k="Lobby" v={`${s.freePeers} free / ${s.peers} connected`} />
+        <Fact k="Lobby" v={`${freePeers} free / ${peers} connected`} />
         <Fact k="Strangers met" v={String(s.chats)} />
       </dl>
 
       <h3>Event trail</h3>
       <ol className="events">
-        {s.log.slice().reverse().map((l) => (
+        {log.slice().reverse().map((l) => (
           <li key={l.at + l.text} className={l.kind}>
             <time>{new Date(l.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })}</time>
             <span>{l.text}</span>

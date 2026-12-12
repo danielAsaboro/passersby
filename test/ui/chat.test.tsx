@@ -3,7 +3,7 @@ import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Chat, Thread } from '../../src/ui/Chat.tsx'
-import { resetForTest, store, stranger } from '../../src/p2p/store.ts'
+import { rawStores, resetForTest, stranger } from '../../src/p2p/store.ts'
 import { FakeNet } from './fake-net.ts'
 
 let nets: FakeNet[] = []
@@ -124,7 +124,7 @@ describe('Thread rendering', () => {
         net().emit('log', { kind: 'dht', text: `line ${i}`, at: i })
       }
     })
-    expect(store.getState().log.length).toBeGreaterThan(40)
+    expect(rawStores.network.getState().log.length).toBeGreaterThan(40)
     expect(renders).toBe(before)
 
     act(() => net().hear('one'))
