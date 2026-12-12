@@ -44,7 +44,7 @@ function pageHelpers() {
   // After the next paint: a rAF callback runs before paint, a task queued from it runs after.
   const afterPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)))
   const has = (text) => document.evaluate(`//*[contains(@class,'bubble') and contains(text(), ${JSON.stringify(text)})]`, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue
-  const until = async (fn, max = 600) => { for (let i = 0; i < max; i++) { if (fn()) return true; await frame() } return false }
+  const until = async (fn, max = 600) => { for (let i = 0; i < max; i++) { if (fn()) return; await frame() } throw new Error(`gave up after ${max} frames`) }
   const thread = () => document.querySelector('.thread')
   window.__perf = { frame, afterPaint, has, until, thread }
 }
