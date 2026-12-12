@@ -249,8 +249,12 @@ kbd {
 .head-actions { display: flex; gap: 6px; align-items: center; }
 
 /* ---------- thread ---------- */
-.thread { flex: 1; min-height: 0; overflow-y: auto; scroll-behavior: smooth; overscroll-behavior: contain; }
-.thread-inner { max-width: 760px; margin: 0 auto; padding: 32px clamp(14px, 3vw, 28px) 20px; display: flex; flex-direction: column; }
+/* Rows are measured by the virtualizer, so spacing is padding, never margin. */
+.thread { flex: 1; min-height: 0; overscroll-behavior: contain; }
+.thread-col { max-width: 760px; margin: 0 auto; padding: 0 clamp(14px, 3vw, 28px); display: flow-root; }
+.thread-head { padding-top: 32px; }
+.thread-foot { padding-bottom: 20px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .met { text-align: center; margin: 8px 0 28px; color: var(--text-2); animation: rise 0.5s var(--ease); }
 .met p { margin: 14px 0 6px; font-size: 15px; font-weight: 560; color: var(--text); }
 .met p span { font-weight: 400; color: var(--muted); font-size: 13.5px; }
@@ -261,8 +265,9 @@ kbd {
 .orb.warm { background: radial-gradient(circle at 35% 35%, #ffe0b3, var(--warm-2)); box-shadow: 0 0 30px rgba(255, 138, 61, 0.5); }
 .orb.cool { background: radial-gradient(circle at 35% 35%, #dfe3ff, var(--cool-2)); box-shadow: 0 0 30px rgba(106, 120, 245, 0.5); mix-blend-mode: screen; }
 
-.bubble-row { display: flex; margin-top: 3px; animation: pop 0.28s var(--ease); }
-.bubble-row.first { margin-top: 14px; }
+.bubble-row { display: flex; padding-top: 3px; }
+.bubble-row.first { padding-top: 14px; }
+.bubble-row.fresh { animation: pop 0.28s var(--ease); }
 .bubble-row.me { justify-content: flex-end; }
 .bubble {
   max-width: min(76%, 520px);
@@ -290,7 +295,8 @@ kbd {
 @keyframes dot { 0%, 60%, 100% { transform: translateY(0); opacity: 0.4; } 30% { transform: translateY(-4px); opacity: 1; } }
 @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
-.sys { align-self: center; margin: 22px 0 6px; font-size: 13px; color: var(--muted); padding: 6px 14px; border-radius: 999px; border: 1px dashed var(--line-2); }
+.sys-row { display: flex; justify-content: center; padding: 22px 0 6px; }
+.sys { font-size: 13px; color: var(--muted); padding: 6px 14px; border-radius: 999px; border: 1px dashed var(--line-2); }
 
 /* ---------- searching ---------- */
 .searching { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; animation: rise 0.4s var(--ease); }

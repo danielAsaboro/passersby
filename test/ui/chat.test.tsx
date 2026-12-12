@@ -1,9 +1,10 @@
-import { Profiler } from 'react'
-import { act, render, screen } from '@testing-library/react'
+import { Profiler, type ReactNode } from 'react'
+import { VirtuosoMockContext } from 'react-virtuoso'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Chat, Thread } from '../../src/ui/Chat.tsx'
-import { rawStores, resetForTest, stranger } from '../../src/p2p/store.ts'
+import { rawStores, resetForTest, stranger, synthetic } from '../../src/p2p/store.ts'
 import { FakeNet } from './fake-net.ts'
 
 let nets: FakeNet[] = []
@@ -18,9 +19,14 @@ beforeEach(async () => {
   })
 })
 
+// jsdom has no layout, so give the virtualized thread a viewport to fill.
+const withViewport = ({ children }: { children: ReactNode }) => (
+  <VirtuosoMockContext.Provider value={{ viewportHeight: 600, itemHeight: 40 }}>{children}</VirtuosoMockContext.Provider>
+)
+
 async function openChat() {
   const user = userEvent.setup()
-  render(<Chat onHome={() => {}} />)
+  render(<Chat onHome={() => {}} />, { wrapper: withViewport })
   await act(() => stranger.start())
   return user
 }
@@ -67,6 +73,25 @@ describe('Chat', () => {
     expect(screen.queryByLabelText('Stranger is typing')).not.toBeInTheDocument()
   })
 
+  it('announces new messages in the log, but not history that lands in bulk', async () => {
+    await openChat()
+    await act(() => synthetic.seed(500))
+    const log = screen.getByRole('log', { name: 'New messages' })
+    expect(log).toBeEmptyDOMElement()
+    act(() => net().hear('anyone there?'))
+    expect(within(log).getByText('Stranger: anyone there?')).toBeInTheDocument()
+    expect(log.children).toHaveLength(1)
+  })
+
+  it('renders only the rows near the viewport', async () => {
+    await openChat()
+    act(() => net().pair())
+    await act(() => synthetic.seed(500))
+    const rows = screen.getByRole('region', { name: 'Conversation' }).querySelectorAll('.bubble-row')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.length).toBeLessThan(50)
+  })
+
   it('asks before leaving a chat, then leaves', async () => {
     const user = await openChat()
     act(() => net().pair())
@@ -107,12 +132,13 @@ describe('Chat', () => {
 })
 
 describe('Thread rendering', () => {
-  it('ignores lobby counts and log lines, and re-renders once per message', async () => {
+  it('ignores lobby counts and log lines, and commits twice per message', async () => {
     let renders = 0
     render(
       <Profiler id="thread" onRender={() => { renders++ }}>
         <Thread />
-      </Profiler>
+      </Profiler>,
+      { wrapper: withViewport }
     )
     await act(() => stranger.start())
     act(() => net().pair())
@@ -127,7 +153,10 @@ describe('Thread rendering', () => {
     expect(rawStores.network.getState().log.length).toBeGreaterThan(40)
     expect(renders).toBe(before)
 
+    // One commit for the new message, one for Virtuoso placing its row.
     act(() => net().hear('one'))
-    expect(renders).toBe(before + 1)
+    expect(renders).toBe(before + 2)
+    act(() => net().hear('two'))
+    expect(renders).toBe(before + 4)
   })
 })

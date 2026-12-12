@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Virtuoso, type Components } from 'react-virtuoso'
+import type { ChatMessage } from '../p2p/net.ts'
 import { stranger, ui, useInspectorOpen, useLeftBy, useLobby, useLog, usePhase, useStrangerKey, useThread } from '../p2p/store.ts'
 import { Mark } from './Logo.tsx'
 import { Inspector } from './Inspector.tsx'
@@ -114,58 +116,113 @@ function Presence() {
 
 export function Thread() {
   const phase = usePhase()
-  const s = useThread()
-  const ref = useRef<HTMLDivElement>(null)
-  const stick = useRef(true)
-
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (el && stick.current) el.scrollTop = el.scrollHeight
-  }, [s.messages.length, s.strangerTyping])
-
-  const onScroll = () => {
-    const el = ref.current
-    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-  }
-
   if (phase === 'connecting' || phase === 'searching' || phase === 'idle') return <Searching />
   if (phase === 'offline') return <Offline />
+  return <Conversation typingAllowed={phase === 'chatting'} />
+}
+
+// The typing dots are the thread's last row while the stranger types, so they
+// stick to the bottom exactly like a message does.
+const TYPING = { id: 'typing', from: 'stranger', text: '', at: 0 } as const satisfies ChatMessage
+
+// The thread is virtualized: only the rows near the viewport are in the DOM, so
+// a long chat costs the same to render, scroll and append to as a short one.
+function Conversation({ typingAllowed }: { typingAllowed: boolean }) {
+  const { messages, strangerTyping, pairedAt } = useThread()
+  const typing = strangerTyping && typingAllowed
+  const rows = useMemo<ChatMessage[]>(() => (typing ? [...messages, TYPING] : messages), [messages, typing])
+  // Open at the newest message. An empty list has nothing to align to, and
+  // Virtuoso would wait for it with the list hidden.
+  const [start] = useState(() => (messages.length ? { index: 'LAST' as const, align: 'end' as const } : undefined))
 
   return (
-    <div className="thread" ref={ref} onScroll={onScroll} aria-live="polite">
-      <div className="thread-inner">
-        <div className="met">
-          <div className="met-orbs" aria-hidden="true">
-            <span className="orb warm" />
-            <span className="orb cool" />
-          </div>
-          <p>
-            You're talking to a stranger.
-            <br />
-            <span>Say hi. Neither of you knows who the other is.</span>
-          </p>
-          {s.pairedAt && <time>{fmtTime(s.pairedAt)}</time>}
-        </div>
-        {s.messages.map((m, i) => {
-          if (m.from === 'system') return <div key={m.id} className="sys">{m.text}</div>
-          const prev = s.messages[i - 1]
-          const nextM = s.messages[i + 1]
-          const first = !prev || prev.from !== m.from
-          const last = !nextM || nextM.from !== m.from
-          return (
-            <div key={m.id} className={`bubble-row ${m.from} ${first ? 'first' : ''} ${last ? 'last' : ''}`}>
-              <div className="bubble" title={fmtTime(m.at)}>{m.text}</div>
-            </div>
-          )
-        })}
-        {s.strangerTyping && phase === 'chatting' && (
-          <div className="bubble-row stranger first last">
-            <div className="bubble typing" aria-label="Stranger is typing">
-              <i /><i /><i />
-            </div>
-          </div>
-        )}
+    <>
+      <Virtuoso<ChatMessage, number | null>
+        className="thread"
+        role="region"
+        aria-label="Conversation"
+        data={rows}
+        context={pairedAt}
+        computeItemKey={(_, m) => m.id}
+        initialTopMostItemIndex={start}
+        // Jump, don't glide: a smooth scroll reports "not at bottom" until it
+        // lands, and never catches up when a long history arrives at once.
+        followOutput={(bottom) => (bottom ? 'auto' : false)}
+        atBottomThreshold={80}
+        increaseViewportBy={400}
+        components={threadParts}
+        itemContent={(i, m) => (m === TYPING ? <TypingDots /> : <Row m={m} prev={messages[i - 1]} next={messages[i + 1]} />)}
+      />
+      <Announcer messages={messages} />
+    </>
+  )
+}
+
+function Row({ m, prev, next }: { m: ChatMessage; prev?: ChatMessage; next?: ChatMessage }) {
+  // Only a message that just arrived pops in; rows scrolled back into view don't.
+  const [fresh] = useState(() => (Date.now() - m.at < 1000 ? 'fresh' : ''))
+  if (m.from === 'system') return <div className="sys-row"><div className="sys">{m.text}</div></div>
+  const first = !prev || prev.from !== m.from
+  const last = !next || next.from !== m.from
+  return (
+    <div className={`bubble-row ${m.from} ${first ? 'first' : ''} ${last ? 'last' : ''} ${fresh}`}>
+      <div className="bubble" title={fmtTime(m.at)}>{m.text}</div>
+    </div>
+  )
+}
+
+function TypingDots() {
+  return (
+    <div className="bubble-row stranger first last fresh">
+      <div className="bubble typing" aria-label="Stranger is typing">
+        <i /><i /><i />
       </div>
+    </div>
+  )
+}
+
+const threadParts: Components<ChatMessage, number | null> = {
+  Header: ({ context: pairedAt }) => (
+    <div className="thread-col thread-head">
+      <div className="met">
+        <div className="met-orbs" aria-hidden="true">
+          <span className="orb warm" />
+          <span className="orb cool" />
+        </div>
+        <p>
+          You're talking to a stranger.
+          <br />
+          <span>Say hi. Neither of you knows who the other is.</span>
+        </p>
+        {pairedAt && <time>{fmtTime(pairedAt)}</time>}
+      </div>
+    </div>
+  ),
+  List: ({ ref, style, children, 'data-testid': testId }) => (
+    <div ref={ref} style={style} data-testid={testId} className="thread-col">{children}</div>
+  ),
+  Footer: () => <div className="thread-foot" />
+}
+
+// Screen readers hear new messages from this log, not from the visible list:
+// virtualized rows enter and leave the DOM as you scroll, and a live region
+// there would read them out again. History that lands in bulk isn't announced.
+const ANNOUNCE = 5
+function Announcer({ messages }: { messages: ChatMessage[] }) {
+  const len = messages.length
+  const [seen, setSeen] = useState({ from: len, len })
+  let from = seen.from
+  if (len !== seen.len) {
+    const grew = len - seen.len
+    if (grew < 0 || grew > ANNOUNCE) from = len
+    setSeen({ from, len })
+  }
+  const fresh = messages.slice(Math.max(from, len - ANNOUNCE))
+  return (
+    <div className="sr-only" role="log" aria-label="New messages">
+      {fresh.map((m) => (
+        <p key={m.id}>{m.from === 'system' ? m.text : `${m.from === 'me' ? 'You' : 'Stranger'}: ${m.text}`}</p>
+      ))}
     </div>
   )
 }
